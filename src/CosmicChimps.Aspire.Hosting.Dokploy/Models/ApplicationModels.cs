@@ -39,6 +39,15 @@ public class ApplicationResponse
 
     [JsonPropertyName("dockerImage")]
     public string? DockerImage { get; set; }
+
+    /// <summary>Stored Swarm stop grace period in nanoseconds; null when unset. Dokploy may return the number as a string.</summary>
+    [JsonPropertyName("stopGracePeriodSwarm")]
+    [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
+    public long? StopGracePeriodSwarm { get; set; }
+
+    /// <summary>Stored Swarm rolling-update config; null when unset.</summary>
+    [JsonPropertyName("updateConfigSwarm")]
+    public SwarmUpdateConfig? UpdateConfigSwarm { get; set; }
 }
 
 /// <summary>Item returned by application.all — same shape as ApplicationResponse.</summary>
@@ -133,9 +142,14 @@ public class HealthCheckSwarm
 }
 
 /// <summary>
-/// Request body for POST /api/application.update — only sets healthCheckSwarm, stopGracePeriod, and/or updateConfig.
+/// Request body for POST /api/application.update — only sets healthCheckSwarm, stopGracePeriodSwarm, and/or updateConfigSwarm.
 /// Other fields are omitted (WhenWritingNull) so existing values are preserved.
 /// </summary>
+/// <remarks>
+/// The field names are Dokploy's (verified against Dokploy v0.30.3). Dokploy's zod schema silently
+/// strips unknown keys, so a wrong name does not error here — it just never takes effect.
+/// <c>SwarmSettingsTests</c> pins these names against the bundled <c>dokploy.openapi.json</c>.
+/// </remarks>
 public class UpdateApplicationRequest
 {
     [JsonPropertyName("applicationId")]
@@ -150,28 +164,55 @@ public class UpdateApplicationRequest
     /// Increase for services that need time for clean shutdown (e.g. PostgreSQL, RabbitMQ).
     /// null means "do not change the existing value".
     /// </summary>
-    [JsonPropertyName("stopGracePeriod")]
-    public long? StopGracePeriod { get; set; }
+    [JsonPropertyName("stopGracePeriodSwarm")]
+    public long? StopGracePeriodSwarm { get; set; }
 
     /// <summary>
     /// Docker Swarm rolling update configuration.
-    /// Use <c>order: "stop-first"</c> for stateful single-replica services (PostgreSQL, RabbitMQ)
+    /// Use <c>Order: "stop-first"</c> for stateful single-replica services (PostgreSQL, RabbitMQ)
     /// to prevent the new container starting before the old one releases the data directory.
     /// null means "do not change the existing value".
     /// </summary>
-    [JsonPropertyName("updateConfig")]
-    public SwarmUpdateConfig? UpdateConfig { get; set; }
+    [JsonPropertyName("updateConfigSwarm")]
+    public SwarmUpdateConfig? UpdateConfigSwarm { get; set; }
 }
 
 /// <summary>
-/// Docker Swarm rolling update configuration.
+/// Docker Swarm rolling update configuration, as Dokploy's <c>updateConfigSwarm</c> expects it:
+/// PascalCase keys, a strict schema (<c>additionalProperties: false</c>) that requires
+/// <c>Parallelism</c> and <c>Order</c>.
 /// </summary>
 public class SwarmUpdateConfig
 {
+    /// <summary>Number of tasks updated at once. Required by Dokploy, always sent.</summary>
+    [JsonPropertyName("Parallelism")]
+    public int Parallelism { get; set; } = 1;
+
     /// <summary>
-    /// Update order: "stop-first" (stop old before starting new) or "start-first" (default Swarm behaviour).
-    /// Use "stop-first" for any stateful service with a data directory lock (PostgreSQL, RabbitMQ, etc.).
+    /// Update order: "stop-first" (stop old before starting new) or "start-first" (what Dokploy applies when
+    /// nothing is configured). Use "stop-first" for any stateful service with a data directory lock
+    /// (PostgreSQL, RabbitMQ, etc.).
     /// </summary>
-    [JsonPropertyName("order")]
-    public string? Order { get; set; }
+    /// <remarks>
+    /// Always set when sending. Not a C# <c>required</c> member so that a partial stored value
+    /// read back from <c>application.one</c> still deserializes.
+    /// </remarks>
+    [JsonPropertyName("Order")]
+    public string Order { get; set; } = string.Empty;
+
+    /// <summary>What Swarm does when an update fails. "rollback" matches Dokploy's own default.</summary>
+    [JsonPropertyName("FailureAction")]
+    public string? FailureAction { get; set; } = "rollback";
+
+    /// <summary>Delay between task updates in nanoseconds. null = omitted.</summary>
+    [JsonPropertyName("Delay")]
+    public long? Delay { get; set; }
+
+    /// <summary>Time to monitor each updated task for failure, in nanoseconds. null = omitted.</summary>
+    [JsonPropertyName("Monitor")]
+    public long? Monitor { get; set; }
+
+    /// <summary>Failure ratio tolerated during an update. null = omitted.</summary>
+    [JsonPropertyName("MaxFailureRatio")]
+    public double? MaxFailureRatio { get; set; }
 }

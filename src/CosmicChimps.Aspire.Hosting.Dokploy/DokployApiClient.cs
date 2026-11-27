@@ -14,7 +14,7 @@ namespace CosmicChimps.Aspire.Hosting.Dokploy;
 /// </summary>
 public partial class DokployApiClient
 {
-    private static readonly JsonSerializerOptions JsonSerializerOptions = new()
+    internal static readonly JsonSerializerOptions JsonSerializerOptions = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,

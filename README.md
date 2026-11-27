@@ -105,6 +105,14 @@ Called on any resource, passing the builder returned by `PublishToDokploy`:
 These apply to **applications only**. On a [native database](#native-databases) they have no
 effect, and the deploy logs a warning saying so.
 
+**Swarm settings need a recent Dokploy.** `WithDokployStopGracePeriod`, `WithDokployUpdateOrder` and
+`WithDokployStatefulService` send `stopGracePeriodSwarm` / `updateConfigSwarm` to Dokploy's
+`application.update` (verified against Dokploy v0.30.3). After sending them the deploy reads the
+application back and checks Dokploy stored the requested values. A Dokploy that does not accept these
+fields now **fails the deploy** with an explanatory error; earlier versions of this package logged a
+warning and carried on, leaving the service on Dokploy's `start-first` default. The settings are also
+written when `WithDokploySkipRedeploy` skips the redeploy, so a later manual redeploy uses them.
+
 **Compose `deploy:` settings are not forwarded.** Replicas, placement, resource limits, Swarm labels
 and restart policy set through `PublishAsDockerComposeService` are ignored, because Dokploy services
 are created through its API rather than from the compose file. Set them in the Dokploy UI for now.

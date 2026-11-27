@@ -1,6 +1,7 @@
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Pipelines;
 using CosmicChimps.Aspire.Hosting.Dokploy.Models;
+using Flurl.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -1092,6 +1093,7 @@ internal sealed class DokployInfrastructure(
                     "Skipping redeploy for '{Service}' — already running with image {Image} (WithDokploySkipRedeploy)",
                     svc.Name, imageToUse
                 );
+                await ApplyServiceSettingsAsync(svc, applicationId, apiClient, healthCheckAnnotations, stopGracePeriodAnnotations, updateOrderAnnotations, ct);
                 await ApplyMountsAsync(svc, applicationId, resource, apiClient, deployFollows: false, ct);
                 return null;
             }
@@ -1118,6 +1120,7 @@ internal sealed class DokployInfrastructure(
                         "Skipping redeploy for '{Service}' — digest unchanged ({Digest}) despite new tag (WithDokploySkipRedeploy)",
                         svc.Name, currentDigest
                     );
+                    await ApplyServiceSettingsAsync(svc, applicationId, apiClient, healthCheckAnnotations, stopGracePeriodAnnotations, updateOrderAnnotations, ct);
                     await ApplyMountsAsync(svc, applicationId, resource, apiClient, deployFollows: false, ct);
                     return null;
                 }
@@ -1233,73 +1236,9 @@ internal sealed class DokployInfrastructure(
             }
         }
 
-        // Apply Swarm health check if configured via WithDokployHealthCheck().
-        var hasHealthCheck = healthCheckAnnotations.TryGetValue(svc.Name, out var healthCheck);
-        var hasStopGrace = stopGracePeriodAnnotations.TryGetValue(svc.Name, out var stopGraceNs);
-        var hasUpdateOrder = updateOrderAnnotations.TryGetValue(svc.Name, out var updateOrder);
-
-        // HealthCheckSwarm: Dokploy supports this field in application.update — fail hard on error.
-        if (hasHealthCheck)
-        {
-            await apiClient.UpdateApplicationAsync(
-                new UpdateApplicationRequest
-                {
-                    ApplicationId = applicationId,
-                    HealthCheckSwarm = healthCheck,
-                },
-                ct
-            );
-            logger.LogInformation(
-                "Configured health check for '{Service}': {Test} (interval={Interval}s timeout={Timeout}s startPeriod={StartPeriod}s retries={Retries})",
-                svc.Name,
-                string.Join(" ", healthCheck!.Test),
-                healthCheck.Interval / 1_000_000_000,
-                healthCheck.Timeout / 1_000_000_000,
-                healthCheck.StartPeriod / 1_000_000_000,
-                healthCheck.Retries
-            );
-        }
-
-        // StopGracePeriod / UpdateConfig: optional Swarm settings — some Dokploy versions don't
-        // expose these fields in application.update and return "No values to set" (500).
-        // Swallow that error so it never breaks a deployment; log a warning instead.
-        if (hasStopGrace || hasUpdateOrder)
-        {
-            try
-            {
-                await apiClient.UpdateApplicationAsync(
-                    new UpdateApplicationRequest
-                    {
-                        ApplicationId = applicationId,
-                        StopGracePeriod = hasStopGrace ? stopGraceNs : null,
-                        UpdateConfig = hasUpdateOrder ? new SwarmUpdateConfig { Order = updateOrder } : null,
-                    },
-                    ct
-                );
-                if (hasStopGrace)
-                    logger.LogInformation(
-                        "Configured stop grace period for '{Service}': {Seconds}s",
-                        svc.Name,
-                        stopGraceNs / 1_000_000_000
-                    );
-                if (hasUpdateOrder)
-                    logger.LogInformation(
-                        "Configured update order for '{Service}': {Order}",
-                        svc.Name,
-                        updateOrder
-                    );
-            }
-            catch (Exception ex) when (ex.Message.Contains("No values to set") || ex.Message.Contains("500"))
-            {
-                logger.LogWarning(
-                    "Could not apply Swarm settings (stopGracePeriod/updateConfig) for '{Service}' — "
-                    + "Dokploy version may not support these fields via application.update. "
-                    + "Set them manually in the Dokploy UI if needed. Error: {Error}",
-                    svc.Name,
-                    ex.Message
-                );
-            }
-        }
+        // Health check + Swarm settings. They only write Dokploy's database, so the skip-redeploy
+        // paths above apply them too: Dokploy picks them up on the next deploy, whoever triggers it.
+        await ApplyServiceSettingsAsync(svc, applicationId, apiClient, healthCheckAnnotations, stopGracePeriodAnnotations, updateOrderAnnotations, ct);
 
         // Mounts BEFORE the deploy: Dokploy's queue worker reads them from its database when it runs
         // the job, which can be before the next API call lands. Created afterwards, a new volume or a
@@ -1328,6 +1267,135 @@ internal sealed class DokployInfrastructure(
             ? new PendingDeployment(svc.Name, applicationId, deployTitle, priorDeploymentIds)
             : null;
     }
+
+    /// <summary>
+    /// Writes the service's health check and Swarm settings (stop grace period, update order) to
+    /// Dokploy. Runs on every path through <see cref="ConfigureAndDeployApplicationAsync"/>,
+    /// including the skip-redeploy ones.
+    /// </summary>
+    private async Task ApplyServiceSettingsAsync(
+        DokployServiceDescriptor svc,
+        string applicationId,
+        DokployApiClient apiClient,
+        IReadOnlyDictionary<string, HealthCheckSwarm> healthCheckAnnotations,
+        IReadOnlyDictionary<string, long> stopGracePeriodAnnotations,
+        IReadOnlyDictionary<string, string> updateOrderAnnotations,
+        CancellationToken ct
+    )
+    {
+        // HealthCheckSwarm: Dokploy supports this field in application.update — fail hard on error.
+        if (healthCheckAnnotations.TryGetValue(svc.Name, out var healthCheck))
+        {
+            await apiClient.UpdateApplicationAsync(
+                new UpdateApplicationRequest
+                {
+                    ApplicationId = applicationId,
+                    HealthCheckSwarm = healthCheck,
+                },
+                ct
+            );
+            logger.LogInformation(
+                "Configured health check for '{Service}': {Test} (interval={Interval}s timeout={Timeout}s startPeriod={StartPeriod}s retries={Retries})",
+                svc.Name,
+                string.Join(" ", healthCheck.Test),
+                healthCheck.Interval / 1_000_000_000,
+                healthCheck.Timeout / 1_000_000_000,
+                healthCheck.StartPeriod / 1_000_000_000,
+                healthCheck.Retries
+            );
+        }
+
+        long? stopGraceNs = stopGracePeriodAnnotations.TryGetValue(svc.Name, out var grace) ? grace : null;
+        var updateOrder = updateOrderAnnotations.GetValueOrDefault(svc.Name);
+        if (stopGraceNs is not null || updateOrder is not null)
+            await ApplySwarmSettingsAsync(svc.Name, applicationId, stopGraceNs, updateOrder, apiClient, ct);
+    }
+
+    /// <summary>
+    /// Sends <c>stopGracePeriodSwarm</c> / <c>updateConfigSwarm</c> via <c>application.update</c>, then reads
+    /// the application back and checks Dokploy stored what was asked for. Throws on any failure —
+    /// a stateful service that would silently be redeployed start-first is an unsafe deploy.
+    /// </summary>
+    internal async Task ApplySwarmSettingsAsync(
+        string serviceName,
+        string applicationId,
+        long? stopGraceNs,
+        string? updateOrder,
+        DokployApiClient apiClient,
+        CancellationToken ct
+    )
+    {
+        var setting = (stopGraceNs, updateOrder) switch
+        {
+            (not null, not null) => "stopGracePeriodSwarm and updateConfigSwarm",
+            (not null, null) => "stopGracePeriodSwarm",
+            _ => "updateConfigSwarm",
+        };
+
+        try
+        {
+            await apiClient.UpdateApplicationAsync(
+                new UpdateApplicationRequest
+                {
+                    ApplicationId = applicationId,
+                    StopGracePeriodSwarm = stopGraceNs,
+                    UpdateConfigSwarm = updateOrder is null ? null : new SwarmUpdateConfig { Order = updateOrder },
+                },
+                ct
+            );
+        }
+        catch (FlurlHttpException ex)
+        {
+            throw new InvalidOperationException(
+                $"Could not apply {setting} for '{serviceName}' via Dokploy application.update "
+                    + $"(HTTP {ex.StatusCode?.ToString() ?? "no response"}). {VersionGuidance(serviceName)}",
+                ex
+            );
+        }
+
+        var stored = await apiClient.GetApplicationAsync(applicationId, ct);
+
+        if (updateOrder is not null)
+        {
+            var actual = stored.UpdateConfigSwarm?.Order;
+            if (!string.Equals(actual, updateOrder, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"Dokploy did not store the requested update order for '{serviceName}': "
+                        + $"requested '{updateOrder}', stored '{actual ?? "(none)"}'. {VersionGuidance(serviceName)}"
+                );
+            }
+        }
+
+        if (stopGraceNs is not null && stored.StopGracePeriodSwarm != stopGraceNs)
+        {
+            throw new InvalidOperationException(
+                $"Dokploy did not store the requested stop grace period for '{serviceName}': "
+                    + $"requested {stopGraceNs} ns, stored {stored.StopGracePeriodSwarm?.ToString() ?? "(none)"} ns. "
+                    + VersionGuidance(serviceName)
+            );
+        }
+
+        if (stopGraceNs is not null)
+            logger.LogInformation(
+                "Configured stop grace period for '{Service}': {Seconds}s (verified)",
+                serviceName,
+                stopGraceNs / 1_000_000_000
+            );
+        if (updateOrder is not null)
+            logger.LogInformation(
+                "Configured update order for '{Service}': {Order} (verified)",
+                serviceName,
+                updateOrder
+            );
+    }
+
+    private static string VersionGuidance(string serviceName) =>
+        "This Dokploy instance must accept stopGracePeriodSwarm/updateConfigSwarm in application.update "
+        + "(verified against Dokploy v0.30.3); otherwise "
+        + $"'{serviceName}' would be redeployed start-first with no stop grace period. "
+        + "Upgrade Dokploy, or set the update order and stop grace period in the Dokploy UI and remove "
+        + "WithDokployStatefulService/WithDokployUpdateOrder/WithDokployStopGracePeriod for this service.";
 
     /// <summary>
     /// Creates or updates the service's mounts (idempotent — an unchanged mount is skipped).

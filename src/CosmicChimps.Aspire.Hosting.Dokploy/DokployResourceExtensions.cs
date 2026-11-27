@@ -488,6 +488,11 @@ public static class DokployResourceExtensions
     /// The Dokploy UI default is 30 s. For PostgreSQL and other databases with write-ahead
     /// logs, 2 minutes is recommended to ensure a clean checkpoint before shutdown.
     /// </para>
+    /// <para>
+    /// Needs a Dokploy whose <c>application.update</c> accepts <c>stopGracePeriodSwarm</c> (verified against
+    /// Dokploy v0.30.3). The value is read back after it is sent; if Dokploy rejects or does not
+    /// store it, the deploy fails rather than carrying on with Dokploy's start-first default.
+    /// </para>
     /// </remarks>
     /// <typeparam name="T">The resource type.</typeparam>
     /// <param name="resourceBuilder">The resource builder to configure.</param>
@@ -538,6 +543,11 @@ public static class DokployResourceExtensions
     /// </para>
     /// <para>
     /// Or simply call <see cref="WithDokployStatefulService{T}"/> which sets both at once.
+    /// </para>
+    /// <para>
+    /// Needs a Dokploy whose <c>application.update</c> accepts <c>updateConfigSwarm</c> (verified against
+    /// Dokploy v0.30.3). The value is read back after it is sent; if Dokploy rejects or does not
+    /// store it, the deploy fails rather than carrying on with Dokploy's start-first default.
     /// </para>
     /// </remarks>
     /// <param name="order">"stop-first" (recommended for stateful services) or "start-first" (Swarm default).</param>
@@ -608,6 +618,10 @@ public static class DokployResourceExtensions
     /// Typically combined with <see cref="WithDokployUpdateOrder{T}"/> and
     /// <see cref="WithDokployStopGracePeriod{T}"/> — or simply use
     /// <see cref="WithDokployStatefulService{T}"/> which sets all three at once.
+    /// </para>
+    /// <para>
+    /// The health check and Swarm settings are written to Dokploy even when the redeploy is skipped,
+    /// so a later manual redeploy from the Dokploy UI also uses stop-first.
     /// </para>
     /// </remarks>
     public static IResourceBuilder<T> WithDokploySkipRedeploy<T>(
