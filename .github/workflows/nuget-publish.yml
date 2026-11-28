@@ -6,8 +6,12 @@ name: Publish CosmicChimps.Aspire.Hosting.Dokploy to NuGet
 #   git tag v1.0.0
 #   git push origin v1.0.0
 #
-# Required GitHub Secret:
-#   NUGET_API_KEY  — API key from nuget.org with push scope for CosmicChimps.*
+# Publishing uses nuget.org Trusted Publishing (OIDC) — no API key secret.
+# The nuget.org policy (owner: jjchiw) must match:
+#   repository owner: Cosmic-Chimps
+#   repository:       aspire-hosting-dokploy
+#   workflow file:    nuget-publish.yml   (renaming this file or the repo breaks the match)
+#   environment:      (none)
 
 on:
   push:
@@ -20,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write # OIDC token that NuGet/login exchanges for a short-lived nuget.org key
 
     steps:
       - name: Checkout
@@ -75,17 +80,30 @@ jobs:
             -p:Version=${{ steps.version.outputs.VERSION }} \
             --output ./nuget-output
 
+      # Log in right before pushing: the temporary key is valid for about an hour.
+      - name: nuget.org login (trusted publishing)
+        id: nuget_login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: jjchiw # nuget.org profile name, not email
+
       - name: Push to NuGet.org
+        env:
+          NUGET_API_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
         run: |
           dotnet nuget push ./nuget-output/*.nupkg \
-            --api-key ${{ secrets.NUGET_API_KEY }} \
+            --api-key "$NUGET_API_KEY" \
             --source https://api.nuget.org/v3/index.json \
             --skip-duplicate
 
+      # The .nupkg push above normally uploads the matching .snupkg already; this step is a
+      # fallback and --skip-duplicate turns the resulting 409 into a no-op.
       - name: Push symbols to NuGet.org
+        env:
+          NUGET_API_KEY: ${{ steps.nuget_login.outputs.NUGET_API_KEY }}
         run: |
           dotnet nuget push ./nuget-output/*.snupkg \
-            --api-key ${{ secrets.NUGET_API_KEY }} \
+            --api-key "$NUGET_API_KEY" \
             --source https://api.nuget.org/v3/index.json \
             --skip-duplicate
         continue-on-error: true # snupkg push failure is non-fatal
