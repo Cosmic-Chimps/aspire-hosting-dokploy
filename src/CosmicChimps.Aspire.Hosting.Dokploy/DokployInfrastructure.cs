@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Aspire.Hosting.ApplicationModel;
 using Aspire.Hosting.Pipelines;
 using CosmicChimps.Aspire.Hosting.Dokploy.Models;
@@ -14,7 +15,7 @@ namespace CosmicChimps.Aspire.Hosting.Dokploy;
 /// "publish" and "build" pipeline stages so that the generated docker-compose.yaml and
 /// pushed container images are both available before any API calls are made.
 /// </summary>
-internal sealed class DokployInfrastructure(
+internal sealed partial class DokployInfrastructure(
     ILogger<DokployInfrastructure> logger,
     IServiceProvider serviceProvider
 )
@@ -177,12 +178,10 @@ internal sealed class DokployInfrastructure(
         var apiClient = BuildApiClient(resource);
 
         // ── 8. Find or create Dokploy project + named environment ────────────
-#pragma warning disable ASPIREPIPELINES001
         await using var setupTask = await reportingStep.CreateTaskAsync(
             $"Setting up Dokploy project '{resource.ProjectName}' ({resource.EnvironmentName})...",
             ct
         );
-#pragma warning restore ASPIREPIPELINES001
 
         // Always look up project and environment from Dokploy (no local state file).
         var (projectId, _) = await apiClient.FindOrCreateProjectAsync(resource.ProjectName, ct);
@@ -192,11 +191,9 @@ internal sealed class DokployInfrastructure(
             ct
         );
 
-#pragma warning disable ASPIREPIPELINES001
         await setupTask.CompleteAsync(
             $"Project '{resource.ProjectName}' ready (env: {resource.EnvironmentName})"
         );
-#pragma warning restore ASPIREPIPELINES001
 
         // ── 8b. Always load live service IDs from Dokploy ────────────────────
         //       No local state file — idempotency is driven by querying the live API.
@@ -324,12 +321,10 @@ internal sealed class DokployInfrastructure(
                 ? $"{svc.Name} ({svc.NativeServiceType})"
                 : $"{svc.Name}";
 
-#pragma warning disable ASPIREPIPELINES001
             await using var svcTask = await reportingStep.CreateTaskAsync(
                 $"Deploying {svcLabel}...",
                 ct
             );
-#pragma warning restore ASPIREPIPELINES001
 
             PendingDeployment? pending = null;
             try
@@ -366,23 +361,19 @@ internal sealed class DokployInfrastructure(
                 }
 
                 var appName = serviceNameMap[svc.Name];
-#pragma warning disable ASPIREPIPELINES001
                 await svcTask.CompleteAsync(
                     pending is null
                         ? $"Deployed {svc.Name} → {appName}"
                         : $"Deploy of {svc.Name} → {appName} queued in Dokploy"
                 );
-#pragma warning restore ASPIREPIPELINES001
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to configure/deploy service '{Service}'", svc.Name);
-#pragma warning disable ASPIREPIPELINES001
                 await svcTask.CompleteAsync(
                     $"Failed to deploy {svc.Name}: {ex.Message}",
                     CompletionState.CompletedWithError
                 );
-#pragma warning restore ASPIREPIPELINES001
                 throw;
             }
         }
@@ -1587,7 +1578,6 @@ internal sealed class DokployInfrastructure(
         var outcomes = await Task.WhenAll(
             pendingDeployments.Select(async pending =>
             {
-#pragma warning disable ASPIREPIPELINES001
                 await using var waitTask = await reportingStep.CreateTaskAsync(
                     $"Waiting for {pending.ServiceName} to finish deploying...",
                     ct
@@ -1600,7 +1590,6 @@ internal sealed class DokployInfrastructure(
                         : CompletionState.CompletedWithError,
                     ct
                 );
-#pragma warning restore ASPIREPIPELINES001
                 return outcome;
             })
         );
@@ -1968,8 +1957,30 @@ internal sealed class DokployInfrastructure(
     /// application's to choose; an image says what the container is.
     /// </para>
     /// </remarks>
-    internal static bool IsAspireInternalService(DokployServiceDescriptor svc) =>
-        svc.Image?.Contains("aspire-dashboard", StringComparison.OrdinalIgnoreCase) == true;
+    internal static bool IsAspireInternalService(DokployServiceDescriptor svc)
+    {
+        var image = svc.Image;
+        if (string.IsNullOrWhiteSpace(image))
+            return false;
+
+        // Aspire 13 and earlier: …/dotnet/aspire-dashboard, …/dotnet/nightly/aspire-dashboard.
+        if (image.Contains("aspire-dashboard", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // Aspire 17 moved the image: mcr.microsoft.com/aspire/nightly/dashboard:17.0 (also
+        // mcr.microsoft.com/aspire/dashboard). Match the repository path only, tag and digest
+        // stripped, so an application image that merely ends in "dashboard" is still deployed.
+        var repository = image.Split('@')[0];
+        var lastSlash = repository.LastIndexOf('/');
+        var colon = repository.LastIndexOf(':');
+        if (colon > lastSlash)
+            repository = repository[..colon];
+
+        return AspireDashboardRepository().IsMatch(repository);
+    }
+
+    [GeneratedRegex(@"(^|/)aspire/(nightly/)?dashboard$", RegexOptions.IgnoreCase)]
+    private static partial Regex AspireDashboardRepository();
 
     /// <summary>
     /// Merges Aspire-generated env vars with the existing env vars already saved in Dokploy.

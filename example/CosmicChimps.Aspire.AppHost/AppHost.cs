@@ -161,13 +161,13 @@ var seq = builder.AddSeq("seq").WithDataVolume();
 var otlpHeaders = ReferenceExpression.Create($"x-otlp-api-key={dashboardOtlpKey.Resource}");
 
 var apiService = builder
-    .AddProject<Projects.CosmicChimps_Aspire_ApiService>("apiservice")
+    .AddDotnetProject("apiservice", "../CosmicChimps.Aspire.ApiService/CosmicChimps.Aspire.ApiService.csproj")
     .WithReference(seq)
     .WithEnvironment("OTEL_EXPORTER_OTLP_HEADERS", otlpHeaders)
     .WithHttpHealthCheck("/health");
 
 builder
-    .AddProject<Projects.CosmicChimps_Aspire_Web>("webfrontend")
+    .AddDotnetProject("webfrontend", "../CosmicChimps.Aspire.Web/CosmicChimps.Aspire.Web.csproj")
     .WithExternalHttpEndpoints()
     .WithEnvironment("OTEL_EXPORTER_OTLP_HEADERS", otlpHeaders)
     .WithHttpHealthCheck("/health")

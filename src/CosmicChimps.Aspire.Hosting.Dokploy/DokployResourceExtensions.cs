@@ -76,7 +76,6 @@ public static class DokployResourceExtensions
         // has been written (publish stage) and images have been pushed (build stage).
         // DistributedApplicationPipeline scans all resources for PipelineStepAnnotation, so
         // this annotation is picked up automatically during `aspire deploy`.
-#pragma warning disable ASPIREPIPELINES001
         dokployResource.Annotations.Add(
             new PipelineStepAnnotation(factoryContext =>
             {
@@ -90,9 +89,7 @@ public static class DokployResourceExtensions
                             ctx.Services.GetRequiredService<ILogger<DokployInfrastructure>>(),
                             ctx.Services
                         );
-#pragma warning disable ASPIREPIPELINES001
                         await infra.DeployAsync(dokployResource, ctx.ReportingStep, ctx.CancellationToken);
-#pragma warning restore ASPIREPIPELINES001
                     },
                 };
 
@@ -128,14 +125,12 @@ public static class DokployResourceExtensions
                 return step;
             })
         );
-#pragma warning restore ASPIREPIPELINES001
 
         // Disable the built-in docker-compose-up step that DockerComposeEnvironmentResource
         // always registers. When Dokploy is the deployment target, there is no local Docker
         // daemon to run `docker compose up` against — Dokploy handles service startup itself.
         // We use reflection to swap the action with a no-op because PipelineStep.Action has
         // an `init` accessor (enforced by C# compiler only, not by the CLR).
-#pragma warning disable ASPIREPIPELINES001
         dokployResource.Annotations.Add(
             new PipelineConfigurationAnnotation(ctx =>
             {
@@ -154,7 +149,6 @@ public static class DokployResourceExtensions
                 return Task.CompletedTask;
             })
         );
-#pragma warning restore ASPIREPIPELINES001
 
         return builder.AddResource(dokployResource);
     }

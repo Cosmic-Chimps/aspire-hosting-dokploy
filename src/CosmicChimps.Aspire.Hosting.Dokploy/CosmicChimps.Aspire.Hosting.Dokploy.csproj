@@ -4,8 +4,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <!-- Aspire pipeline API (PipelineStepAnnotation, PipelineStep, etc.) is experimental -->
-    <NoWarn>$(NoWarn);ASPIREPIPELINES001</NoWarn>
 
     <!-- NuGet package metadata -->
     <PackageId>CosmicChimps.Aspire.Hosting.Dokploy</PackageId>
@@ -26,7 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Aspire.Hosting.Docker" Version="13.6.5" />
+    <PackageReference Include="Aspire.Hosting.Docker" Version="17.0.0" />
     <PackageReference Include="Flurl.Http" Version="4.0.2" />
     <PackageReference Include="YamlDotNet" Version="18.1.0" />
     <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.401" PrivateAssets="all" />

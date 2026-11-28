@@ -40,11 +40,16 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Install Aspire workload
-        run: dotnet workload install aspire
-
+      # Aspire 17 needs no workload: the AppHost uses plain Microsoft.NET.Sdk plus the
+      # Aspire.Hosting.AppHost / Aspire.Hosting.Dotnet packages. Only the CLI is required, and it
+      # must match the AppHost's Aspire version.
+      #
+      # timheuer/setup-aspire has no floating "v1" tag — its only tag is v0.1.0 — so pin that.
+      # `version` is a documented input of the action (README and action.yml at v0.1.0).
       - name: Install Aspire CLI
-        uses: timheuer/setup-aspire@v1
+        uses: timheuer/setup-aspire@v0.1.0
+        with:
+          version: 17.0.0
 
       - name: Log in to DockerHub
         uses: docker/login-action@v4
@@ -63,4 +68,4 @@ jobs:
           DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}
           # Environment resolution order: manual dispatch input → variable → default "production"
           DOKPLOY_ENVIRONMENT: ${{ inputs.environment || vars.DOKPLOY_ENVIRONMENT || 'production' }}
-        run: aspire deploy --project CosmicChimps.Aspire.AppHost.csproj
+        run: aspire deploy --apphost CosmicChimps.Aspire.AppHost.csproj

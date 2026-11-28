@@ -34,6 +34,21 @@ hand (a Stripe key, say) survive every redeploy, except under prefixes the AppHo
 dotnet add package CosmicChimps.Aspire.Hosting.Dokploy
 ```
 
+### Requirements
+
+This package targets **Aspire 17** (`Aspire.Hosting.Docker` 17.0.0) and .NET 10.
+
+- Use the **Aspire 17 CLI** for `aspire deploy`. Install it with `dotnet tool install -g Aspire.Cli --version 17.0.0`
+  (see [aspire.dev](https://aspire.dev) for other install methods). An AppHost that still uses
+  `Aspire.AppHost.Sdk` 17 also needs the matching CLI just to compile (error `ASPIRE013` otherwise).
+- Aspire 17 deprecates `Aspire.AppHost.Sdk` and `AddProject<T>`. Use `Microsoft.NET.Sdk` with
+  `Aspire.Hosting.AppHost` and `Aspire.Hosting.Dotnet` package references, and add your services with
+  `AddDotnetProject("name", "../Api/Api.csproj")` — see
+  `example/CosmicChimps.Aspire.AppHost/CosmicChimps.Aspire.AppHost.csproj`. Projects added either way
+  deploy the same; this package reads the generated compose file, not the resource type.
+- Aspire 17's dashboard image is `mcr.microsoft.com/aspire/nightly/dashboard` (it was `…/dotnet/aspire-dashboard`);
+  this package recognises both.
+
 ## Quick start
 
 ```csharp
@@ -70,7 +85,7 @@ var dokploy = builder.PublishToDokploy("myapp", s =>
 
 var db = builder.AddPostgres("postgres").AddDatabase("appdb");   // → Dokploy-managed Postgres
 
-builder.AddProject<Projects.Api>("api")
+builder.AddDotnetProject("api", "../Api/Api.csproj")
        .WithReference(db)
        .WaitFor(db)
        .WithDokployDomain(dokploy, "api.example.com", port: 8080); // HTTPS + Let's Encrypt
@@ -401,7 +416,7 @@ to an upstream, so a slow upstream start would kill a perfectly good gateway.
 ## Deploying the Aspire dashboard (opt-in)
 
 By default every service recognised as Aspire infrastructure is stripped from the published output:
-an image containing `aspire-dashboard` (by image only — an application service whose NAME ends in
+an image containing `aspire-dashboard`, or `…/aspire/dashboard` / `…/aspire/nightly/dashboard` as of Aspire 17 (by image only — an application service whose NAME ends in
 `-dashboard`, such as `jobs-dashboard`, is deployed like any other). Every environment
 value that refers to a stripped service is dropped along with it, so `OTEL_EXPORTER_OTLP_ENDPOINT`
 disappears too. That is the right default — a local dashboard has no place in a deployment.
